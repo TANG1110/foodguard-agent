@@ -1,0 +1,45 @@
+# ---- Python ----
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# ---- 密钥与本地配置（绝对不能提交）----
+.env
+!.env.example
+
+# ---- 向量库：可由语料重建，不提交 ----
+data/vector_db/*
+!data/vector_db/.gitkeep
+
+# ---- 运行时产生的用户数据：不提交 ----
+data/sessions/*
+data/audit/*
+data/checkpoints/*
+data/uploads/*
+!data/uploads/.gitkeep
+
+# ---- 数据库与日志 ----
+*.db
+*.sqlite
+*.sqlite3
+*.log
+logs/
+
+# ---- 生成的自查/校验报告：只留评测证据 ----
+/reports/
+*.pdf
+!docs/**/*.pdf
+!eval/reports/*.pdf
+
+# ---- 评测缓存 ----
+.eval_cache/
+.langsmith/
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
