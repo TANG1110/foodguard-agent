@@ -1,0 +1,60 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # 闸门一：确定性校验必须永远可复现（不依赖模型、不依赖向量库、不依赖网络）
+  ledger:
+    name: 台账校验回归（31 项）
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+      - name: 配置 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 安装唯一的外部依赖
+        run: python -m pip install --upgrade pip openpyxl
+      - name: 跑台账回归
+        run: python -m scripts.probe_ledger
+
+  # 闸门二：密钥绝不能进仓库（.env 进过一次历史，删文件也救不回来）
+  secret-guard:
+    name: 密钥与 .env 防泄漏
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 禁止 .env 存在于版本库
+        run: |
+          if git ls-files --error-unmatch .env >/dev/null 2>&1; then
+            echo "::error::.env 被提交进了仓库"; exit 1
+          fi
+          echo "OK: .env 不在版本库中"
+      - name: 扫描形似密钥的字符串
+        run: |
+          if git grep -nI -E "sk-[A-Za-z0-9]{16,}" -- . ; then
+            echo "::error::发现形似 API Key 的字符串"; exit 1
+          fi
+          echo "OK: 未发现泄露的密钥"
+
+  # 闸门三：语法能编译（防止合进一个 import 就跑不起来的文件）
+  syntax:
+    name: 语法编译检查
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: compileall
+        run: python -m compileall -q agent ledger shop rag utils mcp_server eval scripts app
+
+  # 说明：为什么不在这里跑黄金集评测 / probe_agent32
+  #   它们要调真实模型（需要 LLM_API_KEY 与账号额度），且单次约 10 分钟。
+  #   把需要付费额度的事接进 CI，会出现"没额度就红"的假告警，久了就没人看告警了。
+  #   那部分保持本地手动执行，报告进 eval/reports/ 作为证据。

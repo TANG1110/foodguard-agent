@@ -241,12 +241,31 @@ def check_answer(answer: str, hits: list[dict]) -> dict[str, Any]:
                 if val in (0, 1, 2) or val >= 1900:  # 年份一律放过
                     continue
                 if val not in ev_nums:
+                    # 上下文片段：答案里写的是中文数字（"九十个工作日"），而 val 是阿拉伯数字，
+                    # 所以常常搜不到 → 曾输出成 "90（）" 这种空括号，很蠢。
+                    # 改法：搜不到就只显示数字，不硬凑一个空壳。
                     ctx = re.search(rf"[^\s，。；]*{val}[^\s，。；]*", sentence)
-                    unsupported.append(f"{val}（{ctx.group(0) if ctx else ''}）")
+                    snippet = ctx.group(0).strip() if ctx else ""
+                    unsupported.append(f"{val}（{snippet}）" if snippet else str(val))
 
-    ok = not bad_refs and not quote_mismatch and not unsupported
+    # 三态判定（学自 tw-legal-rag 的 pass / needs_review / fail）：
+    #   fail          —— 引用了不存在的编号。这是"我确定它错了"，属于硬错。
+    #   needs_review  —— 数字找不到支撑、引文对不上。可能是模型换算口径（"五年"写成"60 个月"）、
+    #                    也可能是幻觉。**机器无法判定**，所以不能冒充成"错"，也不该冒充成"对"。
+    #   pass          —— 两类问题都没有。
+    #
+    # 为什么二态不够：把"我没法确认"判成"错"，用户很快学会忽略这条提示；
+    # 判成"对"，则等于纵容幻觉。中间态是唯一诚实的选项。
+    if bad_refs:
+        status = "fail"
+    elif unsupported or quote_mismatch:
+        status = "needs_review"
+    else:
+        status = "pass"
+    ok = status == "pass"
     return {
-        "ok": ok,
+        "ok": ok,                       # 兼容旧调用方与评测口径：只有 pass 才算通过
+        "status": status,               # pass / needs_review / fail
         "cited": cited,
         "unused": unused,
         "bad_refs": bad_refs,
@@ -261,7 +280,15 @@ def render_notice(result: dict[str, Any]) -> str:
 
     为什么不静默修正：用户看到"这句我核过了/这句我没核到"，
     比看到一句完美的假话有价值得多。合规场景里，诚实是功能不是态度。
+
+    三态的语气必须不同（学自法律领域引用查核的做法）：
+      fail         → 明确说"发现错误"，让人停手
+      needs_review → 说"请复核"，不说"错了"——否则用户会开始无视这条提示
     """
+    status = result.get("status") or ("pass" if result.get("ok") else "needs_review")
+    if status == "pass":
+        return ""
+
     bits: list[str] = []
     if result["bad_refs"]:
         bits.append(f"引用了不存在的证据编号 {result['bad_refs']}")
@@ -269,6 +296,10 @@ def render_notice(result: dict[str, Any]) -> str:
         bits.append(f"引号内容在原文件中未逐字找到（{len(result['quote_mismatch'])} 处）")
     if result["unsupported_numbers"]:
         bits.append(f"以下数字未在引文中找到：{'、'.join(result['unsupported_numbers'][:4])}")
-    if not bits:
-        return ""
-    return "\n\n> ⚠️ 系统校验未通过：" + "；".join(bits) + "。以上内容请以官方原文为准，或咨询属地市场监管所。"
+
+    if status == "fail":
+        return "\n\n> ⛔ 系统校验发现引用错误：" + "；".join(bits) + "。以上内容请勿直接采用，请以官方原文为准。"
+    return (
+        "\n\n> ⚠️ 系统校验提示需人工复核：" + "；".join(bits)
+        + "。这不代表结论一定错（可能是换算或表述差异），但也无法由机器确认，请核对原文。"
+    )

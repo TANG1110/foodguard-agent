@@ -51,7 +51,14 @@ INTENT_HINTS: dict[str, str] = {
 
 
 def build_evidence(hits: list[Hit]) -> str:
-    """把命中片段拼成带编号的证据块。编号就是后面 [证据N] 的 N。"""
+    """把命中片段拼成带编号的证据块。编号就是后面 [证据N] 的 N。
+
+    末尾附的一段「引用纪律」是刻意放在**证据块内部**而不是 system prompt 里：
+    约束离数据越近越不容易被稀释。放在 system 里时，模型读到第 6 条证据
+    已经忘了开头说过什么；写在这里，它在抄每一条时都看见一次。
+    （这个做法来自法律 RAG 项目 tw-legal-rag：它们把 verification_instructions
+     写进每个 bundle，而不是只写在提示词里。）
+    """
     if not hits:
         return "（无检索结果）"
     blocks: list[str] = []
@@ -59,7 +66,14 @@ def build_evidence(hits: list[Hit]) -> str:
         head = f"[证据{i}] {h.get('citation', '')}｜类型：{h.get('doc_type', '')}｜时效：{h.get('status', '')}"
         eff = h.get("effective_date") or "未标注"
         blocks.append(f"{head}｜生效：{eff}\n{h.get('text', '')}")
-    return "\n\n".join(blocks)
+    discipline = (
+        f"\n\n---\n【引用纪律（读到这里时生效）】\n"
+        f"1. 只能引用 [证据1] ~ [证据{len(hits)}]，编号不得超出。\n"
+        f"2. 条文里的数字、单位、期限必须与原文一致，不得换算或改用近似说法。\n"
+        f"3. 某条结论在这些证据里找不到支撑时，不要给它编号，直接写「现有资料未覆盖」。\n"
+        f"4. 引用同一条证据的多句话，各自都要标注；合并两句时不得只保留前一句的编号。"
+    )
+    return "\n\n".join(blocks) + discipline
 
 
 def build_messages(question: str, evidence: str, city: str, intent: str = "policy_qa") -> list[dict[str, str]]:
