@@ -1,0 +1,74 @@
+{
+  "sources": [
+    {
+      "file": "食品经营许可和备案管理办法.md",
+      "url": "https://www.gov.cn/gongbao/2023/issue_10606/202307/content_6894763.html",
+      "note": "国务院公报2023年第21号"
+    },
+    {
+      "file": "上海市食品安全条例.md",
+      "url": "https://scjgj.sh.gov.cn/903/20230425/b4bd922b0e714d68afc7743143d9656f.html",
+      "note": "上海市市场监管局公布的条例正文（2023版，2026修改内容另存一份）"
+    },
+    {
+      "file": "上海市食品安全条例_2026修改决定.md",
+      "url": "https://www.shrd.gov.cn/shrd/gk/content/9d813f5d-3248-4a08-9ee8-68d5837dc524.html",
+      "note": "上海市人大常委会公告〔十六届〕第七十一号，2026-01-01施行"
+    },
+    {
+      "file": "上海市食品经营许可和备案管理实施办法.md",
+      "url": "https://www.shanghai.gov.cn/202411bmgfxwj/20240612/be911f0c824142288d99719650c3f45e.html",
+      "note": "上海市政府政策文件库"
+    },
+    {
+      "file": "上海市食品经营许可审查细则.md",
+      "url": "https://www.shanghai.gov.cn/gwk/affairs/content/0019@2c984ad69bf3cd47019c0349ac593a31",
+      "note": "上海市政府政策文件库"
+    },
+    {
+      "file": "增值税优惠政策衔接_2026年第10号.md",
+      "url": "https://szs.mof.gov.cn/zhengcefabu/202601/t20260131_3983036.htm",
+      "note": "财政部税政司，2026-01-01施行"
+    },
+    {
+      "file": "增值税小规模纳税人减免增值税_2023年第19号.md",
+      "url": "https://www.gov.cn/zhengce/zhengceku/202308/content_6896287.htm",
+      "note": "中国政府网政策库，执行至2027-12-31"
+    },
+    {
+      "file": "小规模纳税人月销售额10万元免税指引.md",
+      "url": "https://www.chinatax.gov.cn/chinatax/n810356/n3010387/c5211011/content.html",
+      "note": "国家税务总局政策解读"
+    },
+    {
+      "file": "餐饮服务食品安全操作规范.md",
+      "url": "https://www.nlx.gov.cn/openness/grassroots/6603411/33164311.html",
+      "note": "市监总局2018年第12号公告正文（淮南那份PDF是扫描件、无文字层，弃用；本页为全文3万字符）"
+    },
+    {
+      "file": "GB31654-2021_关键条文摘录.md",
+      "url": "https://amr.hainan.gov.cn/ztzl/spaqzxzz/flfg/202505/P020250516568221945681.pdf",
+      "note": "官方全文PDF无文字层（自定义字形编码、无ToUnicode），摘录自该PDF的公开引用文本并交叉核对重庆/锡林郭勒同文PDF"
+    },
+    {
+      "file": "食品安全法实施条例.md",
+      "url": "https://www.gov.cn/zhengce/content/2019-10/31/content_5447142.htm",
+      "note": "国务院令第721号，中国政府网政策库全文"
+    },
+    {
+      "file": "食品安全法_关键条文摘录.md",
+      "url": "https://xingfa.cjbdi.com/",
+      "note": "中国司法大数据研究院法规库逐条原文（主席令第56号，2025修正）；官方全文页为动态/分页结构无法直抓，故只收关键条文"
+    },
+    {
+      "file": "增值税法_关键条文摘录.md",
+      "url": "https://xingfa.cjbdi.com/",
+      "note": "同上，主席令第四十一号，2026-01-01施行；收录第九、十七、二十三条"
+    },
+    {
+      "file": "个体工商户个人所得税_关键条文摘录.md",
+      "url": "https://xingfa.cjbdi.com/",
+      "note": "个税法（2018修正）第六条+税率表二、实施条例第十五条、计税办法第七条；减半征收公告正文未收录"
+    }
+  ]
+}
