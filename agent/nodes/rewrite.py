@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from agent.memory import context_query
+from agent.memory import context_query, is_followup
 from agent.rewrite import rewrite_queries
 from agent.state import AgentState
 
@@ -26,15 +26,14 @@ def make_rewrite_node() -> Callable[[AgentState], dict]:
         queries, weights = rewrite_queries(question, intent)
 
         # 追问语境：把上一轮问题当作一路低权重查询补进来
-        prev = context_query(state.get("history") or [])
+        prev = context_query(state.get("history") or []) if is_followup(question) else ""
         ctx_used = False
         if prev and prev != question:
             queries.append(prev)
             weights.append(0.6)
             ctx_used = True
 
-        detail = " ｜ ".join(f"{q}（w={w}）" for q, w in zip(queries, weights))
-        trace = [f"rewrite: {len(queries)} 路查询 —— {detail}"]
+        trace = [f"rewrite: {len(queries)} 路查询"]
         if ctx_used:
             trace.append("rewrite: 已并入上一轮问题作为上下文（w=0.6）")
 

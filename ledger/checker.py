@@ -20,29 +20,29 @@
 from __future__ import annotations
 
 import re
+from calendar import monthrange
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date
 
 from ledger.reader import LedgerTable
 from ledger.schema import (
     BASIS_LEDGER_CONTENT,
     BASIS_LEDGER_KEEP,
-    EITHER_GROUP,
-    EITHER_GROUP_LABEL,
+    EITHER_FIELDS,
+    EITHER_GROUPS,
     FIELDS,
     GAP_DAYS,
     LEVEL_HIGH,
     LEVEL_MID,
     LEVEL_NOTICE,
-    LEVEL_OK,
     QUOTE_LEDGER_CONTENT,
     QUOTE_LEDGER_KEEP,
 )
+from shop.rules import shanghai_today
 
 CODE_LEVEL = {
     "L1": LEVEL_HIGH,     # 强必填列缺失
     "L2": LEVEL_HIGH,     # 择一必填整组缺失
-    "L3": LEVEL_MID,      # 弱必填列缺失
     "L4": LEVEL_MID,      # 单元格空值
     "L5": LEVEL_HIGH,     # 进货日期无法解析
     "L6": LEVEL_HIGH,     # 进货日期晚于基准日
@@ -68,9 +68,9 @@ class Issue:
 
 
 _DATE_PATTERNS = (
-    re.compile(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})"),          # 2026-01-01 / 2026/1/1
+    re.compile(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?)?$"),
     re.compile(r"^(\d{4})(\d{2})(\d{2})$"),                        # 20260101
-    re.compile(r"^(\d{4})年(\d{1,2})月(\d{1,2})日?"),               # 2026年1月1日
+    re.compile(r"^(\d{4})年(\d{1,2})月(\d{1,2})日?$"),               # 2026年1月1日
 )
 
 
@@ -141,26 +141,13 @@ def check_columns(table: LedgerTable) -> list[Issue]:
             rows=[],
         ))
 
-    either_present = [k for k in EITHER_GROUP if k in present]
-    if not either_present:
-        issues.append(Issue(
-            code="L2", level=CODE_LEVEL["L2"],
-            title=f"缺少「{EITHER_GROUP_LABEL}」（二者须有其一）",
-            detail="法规口径是「生产日期或者生产批号」，二者至少要有一列；本表两列都没有。",
-            rows=[],
-        ))
-
-    soft_missing = [f.label for f in FIELDS if f.required == "soft" and f.key not in present]
-    if soft_missing:
-        issues.append(Issue(
-            code="L3", level=CODE_LEVEL["L3"],
-            title=f"缺少建议记录的列：{'、'.join(soft_missing)}",
-            detail=(
-                "这些字段在法条里属于「等内容」的范畴，缺列不必然构成违法，"
-                "但检查时往往要求能说清货从哪来、还剩多久。建议补列，历史记录不必回填。"
-            ),
-            rows=[],
-        ))
+    for group, label in EITHER_GROUPS:
+        if present.isdisjoint(group):
+            issues.append(Issue(
+                code="L2", level=CODE_LEVEL["L2"],
+                title=f"缺少「{label}」",
+                detail="请按产品标签或原始凭证补录，至少提供该组中的一种信息。",
+            ))
     return issues
 
 
@@ -172,8 +159,10 @@ def check_cells(table: LedgerTable) -> list[Issue]:
             continue
         if spec.key not in table.columns:
             continue
-        if spec.key in EITHER_GROUP:
-            continue                    # 择一字段的单列空值由 L4b 合并处理
+        if spec.key in EITHER_FIELDS:
+            continue
+        if spec.key in {"supplier_addr", "supplier_tel"} and "supplier" in table.columns:
+            continue
         empty = _rows_with_empty(table, spec.key)
         if empty:
             issues.append(Issue(
@@ -183,30 +172,16 @@ def check_cells(table: LedgerTable) -> list[Issue]:
                 rows=empty,
             ))
 
-    # 择一组：两列都空的行才算缺（有一列就算合规）
-    have = [k for k in EITHER_GROUP if k in table.columns]
-    if len(have) == 2:
-        both_empty = [r["__row__"] for r in table.rows
-                      if not (r.get("prod_date") or "").strip() and not (r.get("prod_batch") or "").strip()]
-        if both_empty:
+    for group, label in EITHER_GROUPS:
+        if not any(key in table.columns for key in group):
+            continue
+        missing = [row["__row__"] for row in table.rows if not any(row.get(key, "").strip() for key in group)]
+        if missing:
             issues.append(Issue(
                 code="L4", level=CODE_LEVEL["L4"],
-                title=f"「{EITHER_GROUP_LABEL}」有 {len(both_empty)} 行两者皆空",
-                detail=f"两列都有、但这一行两个都没填。涉及行：{'、'.join(both_empty[:20])}"
-                       f"{' …' if len(both_empty) > 20 else ''}",
-                rows=both_empty,
-            ))
-    elif len(have) == 1:
-        key = have[0]
-        empty = _rows_with_empty(table, key)
-        if empty:
-            issues.append(Issue(
-                code="L4", level=CODE_LEVEL["L4"],
-                title=f"「{_label(key)}」有 {len(empty)} 行未填写（本表无另一列可替代）",
-                detail=f"涉及行：{'、'.join(sorted(empty, key=int)[:20])}{' …' if len(empty) > 20 else ''}。"
-                       f"法规口径是「生产日期**或者**生产批号」——可以补一条批号列，也可以逐行补齐；"
-                       f"包装耗材类确实常常没有生产日期，此时填批号即可。",
-                rows=sorted(empty, key=int),
+                title=f"「{label}」有 {len(missing)} 行未填写",
+                detail=f"涉及行：{'、'.join(missing[:20])}{' …' if len(missing) > 20 else ''}。请按产品标签或凭证补录。",
+                rows=missing,
             ))
     return issues
 
@@ -230,7 +205,8 @@ def check_dates(table: LedgerTable, today: date) -> list[Issue]:
             continue
         if d > today:
             future.append(f"{r['__row__']}（{d.isoformat()}）")
-        parsed.append((d, r["__row__"]))
+        else:
+            parsed.append((d, r["__row__"]))
 
     if bad:
         issues.append(Issue(
@@ -245,8 +221,8 @@ def check_dates(table: LedgerTable, today: date) -> list[Issue]:
             code="L6", level=CODE_LEVEL["L6"],
             title=f"「进货日期」有 {len(future)} 行晚于基准日（{today.isoformat()}）",
             detail=f"涉及行：{'、'.join(future[:15])}{' …' if len(future) > 15 else ''}。"
-                   f"未来日期要么是笔误，要么是提前登记的假账，两者都需要改。",
-            rows=[],
+                   "请核对基准日与实际收货凭证，再更正有误记录。",
+            rows=[item.split("（")[0] for item in future],
         ))
 
     if len(parsed) >= 2:
@@ -259,9 +235,9 @@ def check_dates(table: LedgerTable, today: date) -> list[Issue]:
         if gaps:
             issues.append(Issue(
                 code="L7", level=CODE_LEVEL["L7"],
-                title=f"进货记录有 {len(gaps)} 处断档（超过 {GAP_DAYS} 天无进货）",
+                title=f"台账相邻进货记录相隔超过 {GAP_DAYS} 天，共 {len(gaps)} 处",
                 detail="；".join(gaps[:8]) + (" …" if len(gaps) > 8 else "")
-                       + f"。断档本身不一定违规（可能停业/换供货），但检查时会被追问「这段时间的货从哪来」。",
+                       + f"。建议核对这段日期的原始凭证或实际经营情况。",
                 basis=f"本系统阈值（{GAP_DAYS} 天），非法规",
                 quote="",
             ))
@@ -273,9 +249,9 @@ def check_supplier(table: LedgerTable) -> list[Issue]:
     if "supplier" not in table.columns:
         return []
     missing_addr = [r["__row__"] for r in table.rows
-                    if (r.get("supplier") or "").strip() and not (r.get("supplier_addr") or "").strip()]
+                    if "supplier_addr" in table.columns and r.get("supplier") and not r.get("supplier_addr")]
     missing_tel = [r["__row__"] for r in table.rows
-                   if (r.get("supplier") or "").strip() and not (r.get("supplier_tel") or "").strip()]
+                   if "supplier_tel" in table.columns and r.get("supplier") and not r.get("supplier_tel")]
     if not missing_addr and not missing_tel:
         return []
 
@@ -293,64 +269,55 @@ def check_supplier(table: LedgerTable) -> list[Issue]:
 
 
 def check_retention(table: LedgerTable, today: date) -> list[Issue]:
-    """L9：这批记录各自还要留到哪天。
-
-    这里不算"违规"，只回答老板最常问的那句话："这些单子什么时候能扔？"
-    算法：应保存至 = 进货日 + 保质期 + 6 个月；无保质期 → 进货日 + 2 年。
-    """
-    if "in_date" not in table.columns:
-        return []
-
-    keep: list[str] = []
-    archivable: list[str] = []
+    """按产品标签截止日提供最低期限提示，缺失信息归入人工复核。"""
+    dated: list[str] = []
+    no_defined_life: list[str] = []
     unknown: list[str] = []
-    six_m = timedelta(days=182)     # 6 个月按 182 天折算
-
-    for r in table.rows:
-        d = parse_date((r.get("in_date") or "").strip())
-        if d is None:
-            continue
-        life = shelf_life_days(r.get("shelf_life", ""))
-        if life is None:
-            due = d + timedelta(days=730)     # 无明确保质期：2 年
-            tag = "无保质期→按 2 年"
+    for row in table.rows:
+        row_id = row["__row__"]
+        explicit = row.get("expiry_date", "")
+        shelf_life = row.get("shelf_life", "").strip()
+        expiry = parse_date(explicit or shelf_life)
+        if expiry is not None and expiry.year < 9999:
+            year, offset = divmod(expiry.month - 1 + 6, 12)
+            year += expiry.year
+            month = offset + 1
+            due = date(year, month, min(expiry.day, monthrange(year, month)[1]))
+            status = "最低期限未满" if today <= due else "日期已过，继续核对其他留存要求"
+            dated.append(f"第 {row_id} 行留至至少 {due.isoformat()}（{status}）")
+        elif not explicit and shelf_life in {"无明确保质期", "无保质期", "未规定保质期"}:
+            no_defined_life.append(row_id)
         else:
-            due = d + timedelta(days=life) + six_m
-            tag = f"保质期 {r.get('shelf_life')}→期满后 6 个月"
-        if today <= due:
-            keep.append(f"{r['__row__']}（留至 {due.isoformat()}，{tag}）")
-        else:
-            archivable.append(f"{r['__row__']}（{due.isoformat()} 已满，{tag}）")
-        if life is None:
-            unknown.append(r["__row__"])
+            unknown.append(row_id)
 
-    detail = (f"仍在法定保存期内、**不得销毁**：{len(keep)} 行"
-              + (f"（如 {'、'.join([x.split('（')[0] for x in keep[:10]])}）" if keep else "")
-              + f"；已满最低保存期、可自行归档销毁：{len(archivable)} 行"
-              + (f"（如 {'、'.join([x.split('（')[0] for x in archivable[:10]])}）" if archivable else "")
-              + "。")
+    detail = f"已按实载截止日加六个日历月核算 {len(dated)} 行。"
+    if dated:
+        detail += " " + "；".join(dated[:10]) + "。"
+    if no_defined_life:
+        detail += f" {len(no_defined_life)} 行注明产品无明确保质期，核对后按不少于两年的最低要求保存。"
     if unknown:
-        detail += f"其中 {len(unknown)} 行未填保质期，按「不少于 2 年」从严计算。"
+        detail += f" {len(unknown)} 行缺少明确截止日或日期无法识别，请核对产品标签与凭证。"
 
     return [Issue(
         code="L9", level=CODE_LEVEL["L9"],
-        title="保存期限：哪些记录必须留着，哪些可以归档",
+        title="最低保存期限及待复核记录",
         detail=detail,
         basis=BASIS_LEDGER_KEEP,
         quote=QUOTE_LEDGER_KEEP,
+        rows=sorted(no_defined_life + unknown, key=int),
     )]
 
 
 def check(table: LedgerTable, today: date | None = None) -> list[Issue]:
     """跑全部规则。顺序即报告的展示顺序：列 → 格 → 日期 → 供货者 → 保存期。"""
-    today = today or date.today()
+    today = today or shanghai_today()
     issues: list[Issue] = []
     issues += check_columns(table)
     if table.total == 0:
         issues.append(Issue(
             code="L0", level=LEVEL_HIGH,
             title="表里没有任何数据行",
-            detail=f"识别到表头在第 {table.header_row + 1} 行，但之后没有有效记录。请确认数据是否在另一个工作表（本工具只读第一个 sheet）。",
+            detail=f"识别到表头在第 {table.header_row + 1} 行，但之后没有有效记录。请确认是否需要切换到存有记录的工作表后重新保存。",
         ))
         return issues
     issues += check_cells(table)
@@ -361,12 +328,12 @@ def check(table: LedgerTable, today: date | None = None) -> list[Issue]:
 
 
 def verdict(issues: list[Issue]) -> str:
-    """一句话结论。没有高风险才叫"能应付检查"。"""
+    """汇总待核对项。"""
     high = [i for i in issues if i.level == LEVEL_HIGH]
     mid = [i for i in issues if i.level == LEVEL_MID]
     if high:
-        return f"不建议直接应对检查：{len(high)} 项高风险、{len(mid)} 项中风险需先整改"
+        return f"待核对 {len(high)} 项高风险、{len(mid)} 项中风险记录"
     if mid:
-        return f"基本可用：{len(mid)} 项中风险建议补正后再应对检查"
+        return f"待核对 {len(mid)} 项中风险记录"
     return "未发现高风险/中风险项"
 

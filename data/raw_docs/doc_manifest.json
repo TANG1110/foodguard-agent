@@ -89,12 +89,12 @@
     {
       "id": "sh-food-safety-regulation",
       "match": ["上海市食品安全条例"],
-      "title": "上海市食品安全条例",
+      "title": "上海市食品安全条例（2017 年原版，历史参考）",
       "authority": "上海市人民代表大会常务委员会",
       "doc_type": "地方性法规",
       "city": "上海",
-      "effective_date": "2026-01-01",
-      "status": "有效",
+      "effective_date": "2017-03-20",
+      "status": "历史参考",
       "priority": 1,
       "tags": ["上海", "餐饮服务", "量化分级", "配送封签"]
     },
@@ -154,7 +154,7 @@
       "doc_type": "规范性文件",
       "city": "全国",
       "effective_date": "2023-08-01",
-      "status": "有效",
+      "status": "历史参考",
       "priority": 2,
       "tags": ["增值税", "小规模纳税人", "减免"]
     },
@@ -166,7 +166,7 @@
       "doc_type": "操作指引",
       "city": "全国",
       "effective_date": "2023-08-22",
-      "status": "有效",
+      "status": "历史参考",
       "priority": 2,
       "tags": ["增值税", "申报", "免税销售额"]
     },
@@ -174,10 +174,10 @@
       "id": "iit-individual-business",
       "match": ["个体工商户个人所得税_关键条文摘录", "个体工商户个人所得税计税办法"],
       "title": "个体工商户个人所得税计税基础（关键条文摘录）",
-      "authority": "全国人民代表大会常务委员会、国家税务总局（令第 44 号）",
+      "authority": "全国人民代表大会常务委员会",
       "doc_type": "法律条文摘录",
       "city": "全国",
-      "effective_date": "2018-12-18",
+      "effective_date": "2019-01-01",
       "status": "有效",
       "priority": 1,
       "tags": ["个人所得税", "经营所得", "五级累进", "核定征收", "条文摘录", "减半政策正文未收录"]

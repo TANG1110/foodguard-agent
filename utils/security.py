@@ -18,20 +18,24 @@ import re
 # ---------------------------------------------------------------- 脱敏
 
 _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    # 手机号：保留前 3 后 4
-    ("phone", re.compile(r"(?<!\d)(1[3-9]\d{9})(?!\d)")),
+    # 手机号：兼容常见的分组写法。
+    ("phone", re.compile(r"(?<!\d)(1[3-9]\d[ -]?\d{4}[ -]?\d{4})(?!\d)")),
     # 身份证：18 位，保留前 6 后 4
     ("idcard", re.compile(r"(?<!\d)(\d{17}[\dXx])(?!\d)")),
-    # 统一社会信用代码（91/92 开头 18 位）
-    ("uscc", re.compile(r"(?<!\d)((?:91|92)\d{16})(?!\d)")),
+    # 统一社会信用代码（18 位，包含字母的登记号码）：避免只处理纯数字。
+    ("uscc", re.compile(r"(?<![A-Za-z0-9])((?:91|92)[0-9A-HJ-NPQRTUWXY]{16})(?![A-Za-z0-9])", re.IGNORECASE)),
+    ("email", re.compile(r"([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})")),
     # 银行卡：16-19 位
     ("bankcard", re.compile(r"(?<!\d)(\d{16,19})(?!\d)")),
 )
 
 
 def _mask_one(kind: str, value: str) -> str:
-    if kind in ("phone",):
+    if kind == "phone":
+        value = re.sub(r"\D", "", value)
         return value[:3] + "****" + value[-4:]
+    if kind == "email":
+        return "***@" + value.rsplit("@", 1)[1]
     if kind in ("idcard", "uscc"):
         return value[:6] + "*" * (len(value) - 10) + value[-4:]
     if kind == "bankcard":

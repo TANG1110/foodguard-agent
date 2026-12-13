@@ -29,19 +29,32 @@ def make_guard_node() -> Callable[[AgentState], dict]:
         # 打点：审计节点要用它算耗时。由"第一个节点"记起点，比让每个节点各自记更准。
         t0 = time.time()
 
+        safe = mask_sensitive(question)
+        turn = {
+            "question": safe, "intent": "", "queries": [], "query_weights": [],
+            "hits": [], "citations": [], "evidence": "", "answer": "", "answer_mode": "", "verify": {},
+            "blocked": "", "retrieval_unavailable": False, "t0": t0,
+        }
         hit = detect_injection(question)
         if hit:
             log.warning("拦截注入/越权请求：%s", hit)
             return {
+                **turn,
                 "intent": "out_of_scope",
                 "answer": injection_reply(hit),
                 "blocked": "injection",
-                "t0": t0,
                 "trace": ["guard: 命中注入/越权模式 → 直接结束，不进入检索与生成"],
             }
 
-        safe = mask_sensitive(question)
+        if not question or len(question) > 1500 or (state.get("city") or "上海") != "上海":
+            return {
+                **turn,
+                "intent": "out_of_scope",
+                "answer": "请输入 1500 字以内、关于上海餐饮门店合规的具体问题。",
+                "blocked": "scope_or_length",
+                "trace": ["guard: 请求不在服务范围或超出长度限制"],
+            }
         note = "guard: 通过" if safe == question else "guard: 通过（问题已脱敏）"
-        return {"question": safe, "t0": t0, "trace": [note]}
+        return {**turn, "trace": [note]}
 
     return guard

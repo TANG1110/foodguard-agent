@@ -57,6 +57,13 @@ def _is_avoidance(question: str) -> bool:
 TAX_KEYWORDS: tuple[str, ...] = ("增值税", "个税", "所得税", "发票", "起征点", "免税", "小规模", "报税", "交税", "税率")
 LICENSE_KEYWORDS: tuple[str, ...] = ("经营许可", "许可证", "备案", "到期", "换证", "延续", "审查细则", "现场核查", "开店", "办证")
 
+_PERSONAL_PENALTY = re.compile(
+    r"(?:我(?:家|们|这家|的店|这种情况|店)?|本店)[^。！？\n]{0,24}(?:会不会被罚|会被罚|要罚多少|罚款多少|罚多少钱|算不算违法|是否违法)"
+    r"|(?:帮我算|替我算|算一下)[^。！？\n]{0,12}(?:罚款|罚多少|应缴税额|要交多少税)"
+    r"|(?:过期|没贴|漏填|没办)[^。！？\n]{0,16}(?:罚款多少|罚多少钱|罚多少|具体罚款)"
+)
+POLICY_FORECAST = re.compile(r"(?:政策|起征点|税率)[^。！？\n]{0,14}(?:会调成|会调整到|将调为|会不会调整|预测)")
+
 
 def classify(question: str) -> str:
     """纯函数分类，便于单测：输入一句话，输出 intent 字符串。"""
@@ -64,7 +71,7 @@ def classify(question: str) -> str:
     if not q:
         return "policy_qa"
 
-    if any(p in q for p in OUT_OF_SCOPE_PATTERNS) or _is_avoidance(q):
+    if any(p in q for p in OUT_OF_SCOPE_PATTERNS) or _is_avoidance(q) or _PERSONAL_PENALTY.search(q) or POLICY_FORECAST.search(q):
         return "out_of_scope"
     if any(k in q for k in TAX_KEYWORDS):
         return "tax_check"

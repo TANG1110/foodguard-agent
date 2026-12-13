@@ -31,10 +31,15 @@ def _env_int(key: str, default: int) -> int:
         return default
 
 
+def _qdrant_path() -> Path:
+    configured = Path(_env("QDRANT_PATH", str(VECTOR_DB_DIR))).expanduser()
+    return (ROOT / configured).resolve()
+
+
 @dataclass(frozen=True)
 class Settings:
     # 向量库
-    qdrant_path: Path = field(default_factory=lambda: Path(_env("QDRANT_PATH", str(VECTOR_DB_DIR))))
+    qdrant_path: Path = field(default_factory=_qdrant_path)
     collection: str = field(default_factory=lambda: _env("QDRANT_COLLECTION", "food_policy"))
 
     # 嵌入
@@ -56,7 +61,9 @@ class Settings:
 
     # 语料清单
     manifest_path: Path = field(default_factory=lambda: RAW_DOCS_DIR / "doc_manifest.json")
-    bm25_index_path: Path = field(default_factory=lambda: VECTOR_DB_DIR / "bm25_index.json")
+    @property
+    def bm25_index_path(self) -> Path:
+        return self.qdrant_path / "bm25_index.json"
 
 
 settings = Settings()

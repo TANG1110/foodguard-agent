@@ -130,21 +130,24 @@ def get_embedder():
 
 
 def ensure_collection(client, dim: int, rebuild: bool) -> None:
-    from qdrant_client.models import Distance, VectorParams
+    from qdrant_client.models import Distance, Filter, FilterSelector, VectorParams
 
     exists = client.collection_exists(settings.collection)
-    if exists and rebuild:
-        client.delete_collection(settings.collection)
-        exists = client.collection_exists(settings.collection)
-        if exists:  # 删不掉就报错，绝不允许「以为重建了、其实旧数据还在」
-            raise RuntimeError(
-                f"删除集合 {settings.collection} 失败，旧向量未被清空。"
-                "请关掉其他占用 data/vector_db 的进程后重试。"
+    if exists:
+        vectors = client.get_collection(settings.collection).config.params.vectors
+        if not isinstance(vectors, VectorParams) or vectors.size != dim:
+            raise RuntimeError("索引的向量维度与配置不一致，请为新模型设置新的 QDRANT_PATH。")
+        if rebuild:
+            # 本地 Qdrant 在 Windows 上可能仍持有集合 SQLite 文件。
+            # 通过客户端清除集合内点位，保留集合目录和同路径下的其他集合。
+            settings.bm25_index_path.unlink(missing_ok=True)
+            client.delete(
+                collection_name=settings.collection,
+                points_selector=FilterSelector(filter=Filter()),
+                wait=True,
             )
-      # 删完顺便把 BM25 索引一起清掉，避免向量是新语料、BM25 还是旧语料
-        if settings.bm25_index_path.exists():
-            settings.bm25_index_path.unlink()
-            log.info("已删除旧 BM25 索引 %s", settings.bm25_index_path)
+            if client.count(collection_name=settings.collection, exact=True).count:
+                raise RuntimeError(f"集合 {settings.collection} 中仍有旧向量，重建已中止。")
     if not exists:
         client.create_collection(
             collection_name=settings.collection,
@@ -261,20 +264,24 @@ def rebuild_bm25_index(client) -> int:
             break
 
     settings.bm25_index_path.parent.mkdir(parents=True, exist_ok=True)
-    settings.bm25_index_path.write_text(
+    temporary_index = settings.bm25_index_path.with_suffix(".tmp")
+    temporary_index.write_text(
         json.dumps({"count": len(records), "chunks": records}, ensure_ascii=False),
         encoding="utf-8",
     )
+    temporary_index.replace(settings.bm25_index_path)
     log.info("[BM25] 索引已重建，共 %d 条 -> %s", len(records), settings.bm25_index_path)
     return len(records)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="FoodGuard 语料入库")
-    parser.add_argument("--rebuild", action="store_true", help="清空集合并重建")
+    parser.add_argument("--rebuild", action="store_true", help="清空目标集合的向量并重建")
     parser.add_argument("--dry-run", action="store_true", help="只解析切片，不写库")
     parser.add_argument("--only", default="", help="只处理文件名包含该关键字的文档")
     args = parser.parse_args()
+    if args.rebuild and args.only:
+        parser.error("--rebuild 必须使用完整语料，不能与 --only 同时使用")
 
     files = sorted(p for p in RAW_DOCS_DIR.rglob("*") if p.suffix.lower() in SUPPORTED_SUFFIX)
     if args.only:
@@ -303,16 +310,7 @@ def main() -> int:
     embedder = None
     client = None
     if not args.dry_run:
-        import shutil
-
         from qdrant_client import QdrantClient
-
-        # 本地文件模式（path=...）下 delete_collection 不可靠：它会报「集合不存在」，
-        # 但重建后旧点位又冒出来（实测多出 16 个旧样例向量）。
-        # 所以 rebuild 直接在进程没开库之前把目录清掉，最干净。
-        if args.rebuild and settings.qdrant_path.exists():
-            shutil.rmtree(settings.qdrant_path, ignore_errors=True)
-            log.info("已清空本地向量库目录 %s", settings.qdrant_path)
 
         settings.qdrant_path.mkdir(parents=True, exist_ok=True)
         client = QdrantClient(path=str(settings.qdrant_path))

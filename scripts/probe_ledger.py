@@ -22,6 +22,7 @@ from ledger.schema import LEVEL_HIGH, LEVEL_MID, LEVEL_NOTICE
 TODAY = date(2026, 11, 27)
 PASSED = 0
 FAILED: list[str] = []
+FIXTURES = tempfile.TemporaryDirectory(prefix="foodguard-ledger-test-")
 
 
 def ok(name: str, cond: bool, extra: str = "") -> None:
@@ -35,8 +36,8 @@ def ok(name: str, cond: bool, extra: str = "") -> None:
 
 
 def _write(text: str, suffix: str = ".csv") -> Path:
-    tmp = Path(tempfile.mkdtemp(dir=r"D:\tmp" if Path(r"D:\tmp").exists() else None))
-    p = tmp / f"t{suffix}"
+    with tempfile.NamedTemporaryFile(dir=FIXTURES.name, suffix=suffix, delete=False) as file:
+        p = Path(file.name)
     p.write_text(text, encoding="utf-8-sig")
     return p
 
@@ -143,15 +144,19 @@ def test_bad_dates_and_future() -> None:
 def test_retention() -> None:
     print("[保存期计算]")
     p = _write(
-        "产品名称,保质期,进货日期,供货者名称\n"
-        "A,12个月,2026-11-20,甲\n"      # 留至 2026-11-20 + 360 + 182
-        "B, ,2025-01-01,乙\n"           # 无保质期 → 2027-01-01，今天仍在期内
-        "C,6个月,2024-01-01,丙\n"       # 早已过保存期 → 可归档
+        "产品名称,保质期,产品保质期截止日,进货日期,供货者名称\n"
+        "A,12个月,2026-08-31,2026-01-01,甲\n"
+        "B,无明确保质期,,2025-01-01,乙\n"
+        "C,,,2024-01-01,丙\n"
+        "D,,2024-06-30,2024-01-01,丁\n"
     )
     t = load(p)
     issues = check_retention(t, TODAY)
     d = issues[0].detail if issues else ""
-    ok("识别出「不得销毁」与「可归档」两组", "不得销毁" in d and "归档" in d, d[:80])
+    ok("截止日加六个日历月，月底正确收敛", "2027-02-28" in d, d)
+    ok("仅明确无保质期的产品适用两年下限", "1 行注明产品无明确保质期" in d, d)
+    ok("缺失截止日时要求复核，不给出销毁结论", "1 行缺少明确截止日" in d and "销毁" not in d, d)
+    ok("日期已过仍提示核对其他留存要求", "日期已过，继续核对其他留存要求" in d, d)
 
 
 def test_empty_and_unreadable() -> None:
@@ -168,7 +173,7 @@ def test_empty_and_unreadable() -> None:
     except ValueError as e:
         ok("无法识别表头 → ValueError", "没法识别表头" in str(e))
 
-    p3 = Path(r"D:\tmp") / "不存在的台账.xlsx"
+    p3 = Path(FIXTURES.name) / "不存在的台账.xlsx"
     try:
         load(p3)
         ok("不存在文件应报错", False)
@@ -181,7 +186,7 @@ def test_verdict() -> None:
     p = _write("产品名称,数量,进货日期,供货者名称\nA,10,2026-13-05,甲\n")
     t = load(p)
     issues = check(t, TODAY)
-    ok("有高风险 → 「不建议直接应对检查」", verdict(issues).startswith("不建议直接应对检查"))
+    ok("有高风险 → 汇总待核对记录", verdict(issues).startswith("待核对"))
 
 
 def main() -> int:

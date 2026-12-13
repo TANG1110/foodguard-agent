@@ -31,7 +31,7 @@ def main() -> int:
         [
             ("license_days_left", {"expire_date": "2026-12-19", "today": "2026-11-23"}),
             ("license_days_left", {"expire_date": "2027-03-15", "license_type": "健康证明", "today": "2026-11-23"}),
-            ("tax_threshold", {"monthly_revenue": 80000}),
+            ("tax_threshold", {"monthly_revenue": 80000, "today": "2026-11-23", "taxpayer_status": "small_scale"}),
             ("ledger_retention", {"has_shelf_life": True}),
             ("store_self_check", {"store_json": "data/stores/demo-naicha.json", "today": "2026-11-23"}),
         ]
@@ -41,19 +41,20 @@ def main() -> int:
     print(f"  license_days_left：剩 {r1['days_left']} 天 / {r1['workdays_left']} 工作日 → {r1['level']}")
     print(f"    建议：{r1['action']}")
     print(f"  license_days_left（健康证明）：剩 {r2['days_left']} 天 → {r2['level']}")
-    print(f"  tax_threshold（月 8 万）：超限={r3['exceeded']} → {r3['conclusion']}")
+    print(f"  tax_threshold（月 8 万）：达到起征点={r3['reached']} → {r3['conclusion']}")
     print(f"  ledger_retention（有保质期）：{r4['retention']}")
     print(f"  store_self_check：{r5['store']}，高风险 {len(r5['high'])} 项 / 中风险 {len(r5['mid'])} 项")
-    print(f"    报告：{r5['report_path']}")
+    print(f"    返回 Markdown 报告（{len(r5['report_markdown'])} 字符）")
 
     print("\n" + "=" * 72)
     ok = (
         len(tools) == 4
         and r1["level"] == "中风险"
         and r1["days_left"] == 26
-        and r3["exceeded"] is False
+        and r3["reached"] is False
         and "6 个月" in r4["retention"]
-        and Path(r5["report_path"]).exists()
+        and r5["report_markdown"].startswith("#")
+        and "report_path" not in r5
     )
     print(f"MCP 工具验收：{'✅ 通过（4 个工具全部可调）' if ok else '❌ 失败'}")
     return 0 if ok else 1

@@ -23,8 +23,11 @@ from shop.rules import (
     LEVEL_NO_LIMIT,
     LEVEL_NOTICE,
     LEVEL_OK,
+    LEVEL_REVIEW,
     MID_DAYS,
     RiskItem,
+    WORKDAY_CAVEAT,
+    shanghai_today,
 )
 
 CATEGORY_LABEL = {
@@ -37,7 +40,7 @@ CATEGORY_LABEL = {
 
 def _fmt_days(item: RiskItem) -> str:
     if item.days_left is None:
-        return "无期限"
+        return "未见固定有效期" if item.level == LEVEL_NO_LIMIT else "待核对"
     if item.days_left < 0:
         return f"已过期 {abs(item.days_left)} 天"
     if item.days_left == 0:
@@ -46,24 +49,30 @@ def _fmt_days(item: RiskItem) -> str:
 
 
 def build_report(profile: StoreProfile, risks: list[RiskItem], today: date | None = None) -> str:
-    today = today or date.today()
+    today = today or shanghai_today()
     high = [r for r in risks if r.level in (LEVEL_EXPIRED, LEVEL_HIGH)]
     mid = [r for r in risks if r.level == LEVEL_MID]
     notice = [r for r in risks if r.level == LEVEL_NOTICE]
     ok = [r for r in risks if r.level in (LEVEL_OK, LEVEL_NO_LIMIT)]
+    review = [r for r in risks if r.level == LEVEL_REVIEW]
 
     lines: list[str] = []
     lines.append(f"# {profile.name} · 合规自查报告")
     lines.append("")
     lines.append(f"- 生成日期：{today.isoformat()}")
     lines.append(f"- 门店：{profile.name}（{profile.city}{profile.district}｜{profile.format}｜{profile.area_sqm:g} ㎡｜{profile.employees} 人）")
-    lines.append("- 自查范围：证照与人员健康到期预警（台账、财税为下一阶段能力）")
+    lines.append("- 自查范围：证照与人员健康证明的到期预警")
     lines.append("")
 
     # ---- 总览
     lines.append("## 一、风险总览")
     lines.append("")
-    lines.append(f"共核查 {len(risks)} 项：**高风险 {len(high)} 项**、中风险 {len(mid)} 项、提示 {len(notice)} 项、正常/无期限 {len(ok)} 项。")
+    lines.append(
+        f"共核查 {len(risks)} 项。**高风险 {len(high)} 项**、待复核 {len(review)} 项"
+        f"、中风险 {len(mid)} 项、提示 {len(notice)} 项、正常或未见固定有效期 {len(ok)} 项。"
+    )
+    if not risks:
+        lines.append("档案暂无可核查的证照，请先补充证载信息。")
     lines.append("")
     if high:
         first = high[0]
@@ -97,16 +106,19 @@ def build_report(profile: StoreProfile, risks: list[RiskItem], today: date | Non
         lines.append("")
         lines.append(f"- 依据：{r.basis}")
         lines.append(f"- 原文：「{r.quote}」")
+        if r.source_urls:
+            sources = "、".join(f"[官方原文 {i}]({url})" for i, url in enumerate(r.source_urls, start=1))
+            lines.append(f"- 来源：{sources}")
         lines.append("")
 
     # ---- 边界
     lines.append("## 四、这份报告的边界（请务必读）")
     lines.append("")
     lines.append(
-        f"1. **风险等级里的 {HIGH_DAYS} 天 / {MID_DAYS} 天是「本系统阈值」，不是法规原文。** "
-        "法规定的期限只有：许可证有效期 5 年、延续须在届满前 90 至 15 个工作日提出、健康证每年一次。"
+        f"1. **风险等级里的 {HIGH_DAYS} 天 / {MID_DAYS} 天为系统提醒阈值。** "
+        "涉及办理时点时，建议向主管部门核实适用规定。"
     )
-    lines.append("2. 「剩余工作日」只排除了周六周日，**未接入法定节假日表**，春节、国庆前后会偏差一周以上，请以主管部门口径为准。")
+    lines.append(f"2. {WORKDAY_CAVEAT}")
     lines.append("3. 本报告只做「到期与风险提示」，**不判定是否违法、不计算罚款金额、不代你申报或提交任何材料**。")
     lines.append("4. 证照信息来自你提供的档案，**系统未与监管系统联网核验**，请以证照原件与「一网通办」记录为准。")
     lines.append("")
@@ -118,12 +130,15 @@ def build_report(profile: StoreProfile, risks: list[RiskItem], today: date | Non
     if mid:
         for r in mid:
             lines.append(f"- 【本月】{r.name}：{r.action}")
-    if not high and not mid:
+    if review:
+        for r in review:
+            lines.append(f"- 【复核】{r.name}：{r.action}")
+    if risks and not high and not mid and not review:
         lines.append("- 当前无高/中风险项，保持每月自查一次。")
     lines.append("")
     lines.append("## 六、数据来源")
     lines.append("")
-    lines.append("本报告引用的条文来自项目语料库（13 份官方文件，含《食品安全法（2025 修正）》摘录、《食品经营许可和备案管理办法》、上海市实施办法与审查细则、GB 31654-2021 摘录等）。")
+    lines.append("逐项依据和官方原文链接见第三节。")
     lines.append("")
     lines.append("---")
     lines.append("")
@@ -133,7 +148,7 @@ def build_report(profile: StoreProfile, risks: list[RiskItem], today: date | Non
 
 
 def save_report(profile: StoreProfile, risks: list[RiskItem], out_dir: str | Path = "reports", today: date | None = None) -> Path:
-    today = today or date.today()
+    today = today or shanghai_today()
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     safe_name = profile.name.replace("/", "-").replace("\\", "-").replace(" ", "")

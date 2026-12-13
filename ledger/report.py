@@ -14,7 +14,8 @@ from datetime import date
 
 from ledger.checker import Issue, verdict
 from ledger.reader import LedgerTable
-from ledger.schema import LEVEL_HIGH, LEVEL_MID, LEVEL_NOTICE, LEVEL_OK
+from ledger.schema import GAP_DAYS, LEVEL_HIGH, LEVEL_MID, LEVEL_NOTICE, LEVEL_OK
+from shop.rules import FOOD_SAFETY_LAW_URL
 
 
 _LEVEL_ICON = {LEVEL_HIGH: "🔴", LEVEL_MID: "🟠", LEVEL_NOTICE: "🔵", LEVEL_OK: "🟢"}
@@ -28,7 +29,7 @@ def _issue_block(idx: int, issue: Issue) -> str:
         f"- **怎么做**：{issue.detail}",
     ]
     if issue.basis and not issue.is_threshold:
-        lines.append(f"- **依据**：{issue.basis}")
+        lines.append(f"- **依据**：[{issue.basis}]({FOOD_SAFETY_LAW_URL})")
     if issue.quote:
         lines.append(f"- **原文**：「{issue.quote}」")
     lines.append("")
@@ -77,9 +78,9 @@ def build_report(path, table: LedgerTable, issues: list[Issue], today: date) -> 
         "## 说明与边界",
         "",
         "- 本报告只做**字段完整性与日期逻辑**的机器校验，不判断货物真假、不核验供货者资质真伪。",
-        "- 计算口径：保质期按月按 **30 天**、6 个月按 **182 天** 折算；实际应以产品标注为准。",
-        f"- 「断档超过 {30} 天」是本系统提示口径，**不是法规要求**。",
-        "- 保存期计算用于判断「能不能销毁」，不代表「销毁前不需要审批」——内部销毁应留销毁记录。",
+        "- 日期提示以产品标签所载实际截止日为基准，按日历月计算，有缺项时请查原始凭证。",
+        f"- 「相邻记录超过 {GAP_DAYS} 天」为本系统提醒阈值。",
+        "- 处理已过最低期限的凭证前，请核对与该凭证有关的其他留存义务。",
         "- 本报告不构成法律意见；如已收到监管问询，请携带原始凭证咨询专业人士。",
         "",
         f"_生成时间：{today.isoformat()}　｜　FoodGuard Agent_",

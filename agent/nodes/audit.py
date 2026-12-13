@@ -19,6 +19,7 @@ from typing import Callable
 
 from agent.state import AgentState
 from utils.audit_log import log_event
+from utils.security import mask_sensitive
 
 
 def make_audit_node() -> Callable[[AgentState], dict]:
@@ -36,6 +37,9 @@ def make_audit_node() -> Callable[[AgentState], dict]:
             elapsed_ms=elapsed_ms,
             note=state.get("blocked") or "",
         )
-        return {"trace": [f"audit: 已记录（{event}，{elapsed_ms}ms）"]}
+        return {
+            "answer": mask_sensitive(state.get("answer") or ""),
+            "trace": [f"audit: 已记录（{event}，{elapsed_ms}ms）"],
+        }
 
     return audit

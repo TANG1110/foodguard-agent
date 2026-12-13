@@ -1,5 +1,5 @@
 {
-  "name": "茶小满（静安店）",
+  "name": "样例奶茶店（虚构档案）",
   "city": "上海",
   "district": "静安区",
   "format": "奶茶店",
@@ -15,14 +15,14 @@
     },
     {
       "type": "从业人员健康证明",
-      "holder": "张丽",
+      "holder": "样例员工 A",
       "issue_date": "2025-11-28",
       "expire_date": "2026-11-27",
       "number": "JK***（已脱敏）"
     },
     {
       "type": "从业人员健康证明",
-      "holder": "王强",
+      "holder": "样例员工 B",
       "issue_date": "2026-03-16",
       "expire_date": "2027-03-15",
       "number": "JK***（已脱敏）"

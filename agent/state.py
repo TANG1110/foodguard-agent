@@ -13,7 +13,6 @@
 
 from __future__ import annotations
 
-import operator
 from typing import Annotated, Any, TypedDict
 
 
@@ -30,6 +29,8 @@ class Hit(TypedDict, total=False):
     doc_type: str
     status: str
     effective_date: str
+    source_url: str
+    subject: str
     score: float
 
 
@@ -67,8 +68,10 @@ class AgentState(TypedDict, total=False):
     queries: list[str]       # 多路查询：原句 + 法条短语改写句（rewrite 节点产出）
     query_weights: list[float]  # 每路查询的融合权重（原句 0.5 / 改写句 1.0）
     hits: list[Hit]          # 检索到的证据（多路合并后 top-N）
+    retrieval_unavailable: bool
     evidence: str            # 证据拼成的 prompt 文本块
     answer: str              # 最终回答
+    answer_mode: str
     citations: list[str]     # 回答里引用到的条文标题（第 6 步要做逐字校验）
     verify: dict             # 第 6 步校验结论（引用是否合法、数字是否有支撑）
     history: list[dict]      # 多轮对话历史（第 4 步的记忆：role/content）

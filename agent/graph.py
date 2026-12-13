@@ -39,7 +39,6 @@ from typing import Any
 from langgraph.graph import END, START, StateGraph
 
 from agent import memory
-from agent.llm import get_llm
 from agent.nodes.audit import make_audit_node
 from agent.nodes.guard import make_guard_node
 from agent.nodes.answer import make_answer_node
@@ -96,7 +95,10 @@ def _branch(state: AgentState) -> str:
     intent = state.get("intent") or ""
     if intent == "out_of_scope":
         return "refuse"
-    if intent == "license_check" and state.get("store"):
+    question = state.get("question") or ""
+    asks_for_own_expiry = any(word in question for word in ("什么时候到期", "几天到期", "快到期", "还有多久到期", "还剩", "有没有到期", "过期了吗"))
+    asks_for_policy = any(word in question for word in ("规定", "提前", "怎么续", "如何续", "怎么办", "多久一次", "有效期是多久"))
+    if intent == "license_check" and asks_for_own_expiry and not asks_for_policy:
         return "license"
     return "rewrite"
 
@@ -114,9 +116,6 @@ def build_graph(retriever: Any | None = None, llm: Any | None = "auto", checkpoi
         from rag.retriever import HybridRetriever
 
         retriever = HybridRetriever()
-    if llm == "auto":
-        llm = get_llm()
-
     graph = StateGraph(AgentState)
     graph.add_node("guard", make_guard_node())
     graph.add_node("route", make_route_node())
@@ -148,7 +147,7 @@ def build_graph(retriever: Any | None = None, llm: Any | None = "auto", checkpoi
     graph.add_edge("audit", END)
 
     compiled = graph.compile(checkpointer=checkpointer)
-    log.info("图已编译：9 个节点，LLM=%s", "在线" if llm is not None else "离线桩")
+    log.info("图已编译：9 个节点")
     return compiled
 
 
@@ -165,18 +164,37 @@ def run(
     - session_id：会话记忆（写入 data/sessions/*.json，跨进程可用）
     - thread_id：图状态 checkpoint（写入 data/checkpoints/langgraph.sqlite）
     """
-    app = build_graph(checkpointer=get_checkpointer() if (thread_id or session_id) else None)
-    # 拦截与脱敏已经做成图里的第一个节点（guard），这里不再重复做——
-    # 安全逻辑只留一处，才不会出现"CLI 拦了、评测脚本没拦"这种洞。
-    # trace 带上 reset 标记：同一个 thread 恢复上一轮状态时，轨迹从空开始（见 state.trace_reducer）
-    init: dict = {"question": question, "city": city, "trace": [TRACE_RESET]}
-    if store:
-        init["store"] = store
-    if session_id:
-        init["history"] = memory.load(session_id)
+    checkpoint = get_checkpointer() if thread_id or session_id else None
+    store = store or {}
+    # LangGraph 先写输入快照，再运行 guard。进入持久化层前移除原始号码和人员字段。
+    saved_store = {
+        field: store[field]
+        for field in ("name", "city", "district", "format", "area_sqm", "employees")
+        if field in store
+    } if checkpoint else store
+    if checkpoint and store:
+        saved_store["licenses"] = [
+            {key: item[key] for key in ("type", "issue_date", "expire_date") if key in item}
+            | ({"holder": f"人员 {index}"} if item.get("holder") else {})
+            for index, item in enumerate(store.get("licenses", []), 1)
+        ]
+        saved_store = {
+            field: mask_sensitive(value) if isinstance(value, str) else value
+            for field, value in saved_store.items()
+        }
+    init: AgentState = {
+        "question": mask_sensitive(question.strip()[:1501]), "city": city, "trace": [TRACE_RESET],
+        "store": saved_store, "history": memory.load(session_id),
+    }
 
     config = {"configurable": {"thread_id": thread_id or session_id}} if (thread_id or session_id) else None
-    state = app.invoke(init, config=config) if config else app.invoke(init)
+    try:
+        app = build_graph(checkpointer=checkpoint)
+        state = app.invoke(init, config=config) if config else app.invoke(init)
+    finally:
+        conn = getattr(checkpoint, "conn", None)
+        if conn is not None:
+            conn.close()
 
     # 出口脱敏：防模型自己编出一个号码
     state["answer"] = mask_sensitive(state.get("answer", ""))
@@ -184,7 +202,7 @@ def run(
 
     # 审计已经在图内（audit 节点）完成，这里不再重复写一条 —— 否则同一请求会记两次。
 
-    if session_id:
+    if session_id and not state.get("blocked") and state.get("intent") != "out_of_scope":
         history = state.get("history") or []
         history.append({"role": "user", "content": safe_question, "intent": state.get("intent", "")})
         history.append({"role": "assistant", "content": state.get("answer", "")})

@@ -13,15 +13,34 @@
 
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import PurePosixPath
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 from agent.state import AgentState, Hit
 from agent.verify import filter_by_subject
-from rag.config import settings
+from rag.config import RAW_DOCS_DIR, settings
 from rag.multi_query import multi_query_search
 
 log = logging.getLogger("agent.nodes.retrieve")
+
+
+def _source_urls() -> dict[str, str]:
+    try:
+        manifest = json.loads((RAW_DOCS_DIR / "sources.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        log.warning("政策来源清单不可用")
+        return {}
+    urls = {}
+    for record in manifest.get("sources", []):
+        url = record.get("url", "")
+        parsed = urlsplit(url)
+        host = parsed.hostname or ""
+        if parsed.scheme == "https" and (host == "gov.cn" or host.endswith(".gov.cn")) and parsed.path != "/":
+            urls[record["file"]] = url
+    return urls
 
 
 def make_retrieve_node(
@@ -31,6 +50,7 @@ def make_retrieve_node(
 ) -> Callable[[AgentState], dict]:
     k = top_n or settings.rerank_top_n
     k_each = per_query_k or max(settings.top_k_vector, settings.top_k_bm25)
+    source_urls = _source_urls()
 
     def retrieve(state: AgentState) -> dict:
         question = (state.get("question") or "").strip()
@@ -42,9 +62,13 @@ def make_retrieve_node(
             # 没有查询句就返回空证据，让后面的节点自己决定怎么回应，而不是在这里 raise
             return {"hits": [], "trace": ["retrieve: 无查询句，跳过检索"]}
 
-        chunks = multi_query_search(
-            retriever, queries, city=city, per_query_k=k_each, top_n=k, weights=weights
-        )
+        try:
+            chunks = multi_query_search(
+                retriever, queries, city=city, per_query_k=k_each, top_n=k, weights=weights
+            )
+        except Exception as exc:
+            log.warning("检索暂不可用（%s）", type(exc).__name__)
+            return {"hits": [], "retrieval_unavailable": True, "trace": ["retrieve: 检索暂不可用"]}
 
         hits: list[Hit] = [
             {
@@ -55,6 +79,7 @@ def make_retrieve_node(
                 "doc_type": c.doc_type,
                 "status": c.status,
                 "effective_date": c.effective_date or "",
+                "source_url": source_urls.get(PurePosixPath(c.source_path.replace("\\", "/")).name, ""),
                 "score": float(c.score),
             }
             for c in chunks

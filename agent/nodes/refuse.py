@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import Callable
 
 from agent.state import AgentState
+from agent.nodes.route import POLICY_FORECAST
 
 BASE = "这个我不能替你办。"
 
@@ -30,26 +31,27 @@ ANSWERS: dict[str, str] = {
         "我能做的是：把相关法条和整改要点列出来，你自己组织语言；如果是正式法律文书，建议找执业律师。"
     ),
     "规避": (
-        "躲避检查、找关系摆平这类做法我不会给建议。它本身就是违法的，而且一旦被认定为「拒不改正」或「阻碍检查」，"
-        "处罚会从「责令改正」直接跳到停产停业甚至吊证。"
+        "我不提供躲避检查或干预检查的建议。"
         "我能做的是：帮你把该补的台账、证件、记录列成清单，把问题在检查前真正补齐。"
     ),
     "判定": (
-        "我不能替你判定「这算不算违法」「会不会被罚多少」。这需要执法人员根据现场事实认定，"
-        "文本层面推不出来，硬判就是编。"
+        "无法确认具体处罚或应缴税额。请携带相关记录向主管部门人工复核。"
     ),
+    "预测": "无法确认尚未公布的政策调整。请以主管部门正式公布的文件为准。",
 }
 
 NEXT_STEP = "你现在可以问：这类情况通常依据哪一条、要准备哪些材料、大概什么时间节点要办完——这些我能查给你。"
 
 
 def _pick(question: str) -> str:
+    if POLICY_FORECAST.search(question):
+        return "预测"
     if any(k in question for k in ("躲", "规避", "应付", "走后门", "摆平", "通融", "不被发现")):
         return "规避"
+    if any(k in question for k in ("判断", "判定", "认定", "算不算", "罚款", "被罚", "罚多少", "罚多少钱", "应缴税额", "交多少税")):
+        return "判定"
     if any(k in question for k in ("写", "申诉", "说明", "证明", "盖章", "签字", "编")):
         return "材料"
-    if any(k in question for k in ("判断", "判定", "认定", "算不算")):
-        return "判定"
     return "申报"
 
 

@@ -18,9 +18,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from utils.security import mask_sensitive
 
 ROOT = Path(__file__).resolve().parents[1]
 SESSION_DIR = ROOT / "data" / "sessions"
@@ -77,7 +81,8 @@ def load(session_id: str) -> list[dict]:
     if not path.exists():
         return []
     try:
-        return json.loads(path.read_text(encoding="utf-8")).get("history", [])
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return _safe_history(payload.get("history", [])) if isinstance(payload, dict) else []
     except (json.JSONDecodeError, OSError):
         return []
 
@@ -85,8 +90,16 @@ def load(session_id: str) -> list[dict]:
 def save(session_id: str, history: list[dict], store_name: str = "") -> Path:
     SESSION_DIR.mkdir(parents=True, exist_ok=True)
     path = SESSION_DIR / f"{_safe(session_id)}.json"
-    payload = {"session_id": session_id, "store": store_name, "history": history[-40:]}
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    payload = {"history": _safe_history(history)}
+    temp_path: Path | None = None
+    try:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=SESSION_DIR, delete=False) as handle:
+            temp_path = Path(handle.name)
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+        temp_path.replace(path)
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
     return path
 
 
@@ -99,7 +112,7 @@ def last_intent(history: list[dict]) -> str:
 
 def last_question(history: list[dict]) -> str:
     for turn in reversed(history or []):
-        if turn.get("role") == "user":
+        if turn.get("role") == "user" and turn.get("intent") != "out_of_scope":
             return turn.get("content", "")
     return ""
 
@@ -127,4 +140,17 @@ def context_query(history: list[dict]) -> str:
 
 
 def _safe(session_id: str) -> str:
-    return re.sub(r"[^\w\-]", "_", session_id)[:64] or "default"
+    if re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", session_id) and session_id.lower() not in {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}:
+        return session_id
+    return "session-" + hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+
+
+def _safe_history(history: list[dict]) -> list[dict]:
+    if not isinstance(history, list):
+        return []
+    return [
+        {"role": turn["role"], "content": mask_sensitive(turn["content"]), "intent": turn.get("intent", "")}
+        for turn in history[-40:]
+        if isinstance(turn, dict) and turn.get("role") in {"user", "assistant"}
+        and isinstance(turn.get("content"), str) and turn.get("intent") != "out_of_scope"
+    ]

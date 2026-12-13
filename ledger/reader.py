@@ -100,9 +100,11 @@ def read_rows(path: str | Path) -> tuple[list[list[str]], str]:
         from openpyxl import load_workbook
 
         wb = load_workbook(p, read_only=True, data_only=True)
-        ws = wb.active
-        rows = [[_norm_cell(c) for c in row] for row in ws.iter_rows(values_only=True)]
-        wb.close()
+        try:
+            ws = wb.active
+            rows = [[_norm_cell(c) for c in row] for row in ws.iter_rows(values_only=True)]
+        finally:
+            wb.close()
         return rows, "openpyxl"
 
     if suffix == ".xls":
@@ -127,8 +129,6 @@ def load(path: str | Path) -> LedgerTable:
         cols = _build_columns(row)
         if len(cols) > len(best_cols):
             best_row, best_cols = i, cols
-        if len(best_cols) >= 5:          # 够用了，不用扫完
-            break
 
     if len(best_cols) < 2:
         raise ValueError(
@@ -139,7 +139,7 @@ def load(path: str | Path) -> LedgerTable:
 
     header_cells = [_norm_header(c) for c in rows[best_row]]
     data: list[dict[str, str]] = []
-    for row in rows[best_row + 1:]:
+    for row_num, row in enumerate(rows[best_row + 1:], start=best_row + 2):
         if not any(c.strip() for c in row):
             continue                      # 整行空，跳过（不是错误）
         # "合计/小计/备注" 这类汇总行会污染统计
@@ -149,7 +149,7 @@ def load(path: str | Path) -> LedgerTable:
         item = {}
         for key, idx in best_cols.items():
             item[key] = row[idx].strip() if idx < len(row) else ""
-        item["__row__"] = str(len(data) + 2 + best_row)   # Excel 行号（1-based，人看的）
+        item["__row__"] = str(row_num)
         data.append(item)
 
     return LedgerTable(
