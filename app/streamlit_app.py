@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import sys
 from datetime import date, datetime, timedelta, timezone
@@ -16,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from agent.graph import build_graph
+
 from agent.verify import classify_subject
 from ledger import build_report as build_ledger_report
 from ledger import check as check_ledger
@@ -34,7 +35,7 @@ SHANGHAI = timezone(timedelta(hours=8))
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_WORKBOOK_BYTES = 40 * 1024 * 1024
 LEDGER_SUFFIXES = {".csv", ".xlsx", ".xlsm"}
-PAGES = ("政策问答", "证照自查", "台账校验", "设计说明")
+PAGES = ("政策问答", "门店自查", "台账校验", "设计说明")
 QUICK_QUESTIONS = (
     "食品经营许可证到期前如何办理延续？",
     "进货查验记录需要保存多久？",
@@ -43,28 +44,17 @@ QUICK_QUESTIONS = (
 
 st.set_page_config(page_title="FoodGuard Agent · 上海餐饮合规自查", layout="wide")
 
-STYLE = """
-<style>
-[data-testid="stMainBlockContainer"] { max-width: 68rem; padding-top: 4.25rem; }
-[data-testid="stToolbar"] { visibility: hidden; }
-[data-testid="stText"] p, [data-testid="stText"] pre {
-    white-space: pre-wrap; overflow-wrap: anywhere;
-}
-.fg-context {
-    padding-left: .8rem; border-left: 3px solid #2b9074;
-    font-size: .82rem; font-weight: 650;
-}
-[data-testid="stRadio"] [role="radiogroup"] { flex-wrap: wrap; }
-@media (max-width: 640px) {
-    [data-testid="stMainBlockContainer"] { padding: 3.75rem .85rem 3rem; }
-    [data-testid="stMetricValue"] { font-size: 1.5rem; }
-}
-</style>
-"""
+@st.cache_data
+def stylesheet():
+    assets = ROOT / "app"
+    hero = base64.b64encode((assets / "hero.png").read_bytes()).decode()
+    css = (assets / "workbench.css").read_text("utf8")
+    return "<style>" + css.replace("HERO_IMAGE", hero) + "</style>"
 
 
 @st.cache_resource(show_spinner="正在加载政策检索库…")
 def get_app():
+    from agent.graph import build_graph
     return build_graph()
 
 
@@ -150,30 +140,13 @@ def render_answer(state: dict) -> None:
 
 
 def page_chat() -> None:
-    st.header("政策问答")
-    st.caption("输入一个上海小微餐饮经营问题。使用虚构数据，避免填写门店、员工或供应商的个人信息。")
-
-    if "messages" not in st.session_state:
-        st.session_state.messages = []
-
-    choices, reset = st.columns([3, 2])
-    with choices:
-        use_demo = st.toggle("使用样例门店档案", help="证照提问会基于虚构档案中的日期计算。")
-    with reset:
-        if st.button("清空本次对话", disabled=not st.session_state.messages, use_container_width=True):
-            st.session_state.messages = []
-    store = demo_store() if use_demo else None
-    if use_demo and not store:
-        st.warning("样例档案暂不可用，仍可查询政策。")
-
     messages = st.session_state.messages
-    prompt = None
+    store = demo_store() if st.session_state.demo else None
+    if st.session_state.demo and not store:
+        st.warning("样例档案暂不可用，仍可查询政策。")
     if not messages:
-        st.caption("试试这三个问题")
-        for index, example in enumerate(QUICK_QUESTIONS):
-            if st.button(example, key=f"quick_question_{index}", use_container_width=True):
-                prompt = example
-
+        st.html('<div class="hero"><strong>门店合规，<wbr>有问题就问</strong><span>查政策原文，核对证照与台账</span></div>')
+    prompt = None
     for message in messages:
         with st.chat_message(message["role"]):
             if message["role"] == "user":
@@ -181,7 +154,24 @@ def page_chat() -> None:
             else:
                 render_answer(message["state"])
 
-    text = st.chat_input("输入经营合规问题", max_chars=500)
+    with st.container(key="compose"), st.form("ask", clear_on_submit=True, border=False):
+        draft = st.text_area("经营合规问题", placeholder="输入你的问题，例如进货台账需要记录哪些信息？",
+                             height=86, max_chars=500, label_visibility="collapsed")
+        label, send = st.columns([8, 1], vertical_alignment="center")
+        label.markdown(":material/menu_book:　政策检索")
+        submitted = send.form_submit_button("", icon=":material/arrow_upward:", help="发送问题")
+    text = draft if submitted else ""
+    if not messages:
+        with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
+            st.subheader("试试这样问")
+            if st.button("换一组", icon=":material/shuffle:", type="tertiary"):
+                st.session_state.alternate = not st.session_state.get("alternate", False)
+        examples = ("健康证快到期了怎么办？", "进货台账要记录哪些信息？", "小规模纳税人起征点是多少？") if st.session_state.get("alternate") else QUICK_QUESTIONS
+        cards = zip(st.columns(3), ("证照管理", "进货台账", "财税政策"), ("description", "assignment", "receipt_long"), examples)
+        for index, (col, title, icon, example) in enumerate(cards):
+            if col.button(f"**{title}**  \n{example}", icon=f":material/{icon}:", key=f"quick_question_{index}", width="stretch"):
+                prompt = example
+    st.html('<div class="foot">仅供自查参考，具体要求请以政策原文为准。请勿输入个人信息。</div>')
     question = (text or prompt or "").strip()
     if not question:
         return
@@ -419,15 +409,45 @@ def page_about() -> None:
     )
 
 
+def switch_chat(index=None):
+    ss = st.session_state
+    selected = ss.recent.pop(index) if index is not None else []
+    if ss.messages:
+        ss.recent = [ss.messages, *ss.recent][:6]
+    ss.messages = selected
+    ss.page = PAGES[0]
+
+
 def main() -> None:
-    st.markdown(STYLE, unsafe_allow_html=True)
-    st.markdown('<div class="fg-context">上海 · 小微餐饮门店</div>', unsafe_allow_html=True)
-    st.title("FoodGuard Agent")
-    st.write("查政策原文，核对证照和台账，下载可追溯的自查报告。")
-    page = st.radio("工作台", PAGES, horizontal=True, label_visibility="collapsed")
-    st.divider()
+    st.html(stylesheet())
+    ss = st.session_state
+    ss.setdefault("page", PAGES[0])
+    ss.setdefault("recent", [])
+    ss.setdefault("messages", [])
+    with st.sidebar:
+        st.html("""<div class="brand"><div>FoodGuard<span>Agent</span></div></div>""")
+        st.button("新建对话", key="new", icon=":material/add:", width="stretch", on_click=switch_chat)
+        st.markdown("**工作台**")
+        for i, (name, icon) in enumerate(zip(PAGES, ("chat", "storefront", "layers", "info"))):
+            st.button(name, key=f"nav{i}", icon=f":material/{icon}:", width="stretch",
+                      type="primary" if ss.page == name else "tertiary",
+                      on_click=ss.update, kwargs={"page": name})
+        st.divider()
+        st.markdown("**最近对话**")
+        if not ss.recent:
+            st.caption("新建对话后，可在这里切换本次会话的历史记录。")
+        for i, chat in enumerate(ss.recent):
+            st.button(chat[0]["content"][:16], key=f"past{i}", icon=":material/chat_bubble_outline:",
+                      on_click=switch_chat, args=(i,), width="stretch")
+        if ss.messages or ss.recent:
+            if st.button("清空全部对话", type="tertiary"):
+                ss.messages, ss.recent = [], []
+                st.rerun()
+        st.divider()
+        st.toggle("使用样例门店档案", key="demo", help="仅用于政策问答中的证照日期计算。")
+    st.html(f'<div class="crumb"><span>工作台　/　<b>{ss.page}</b></span><span>上海市</span></div>')
     pages = dict(zip(PAGES, (page_chat, page_store, page_ledger, page_about)))
-    pages[page]()
+    pages[ss.page]()
 
 
 main()
