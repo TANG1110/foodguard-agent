@@ -49,3 +49,7 @@
 [class*="st-key-nav"] button span[data-testid=stIconMaterial]{font-size:22px;margin-right:9px}
 [class*="st-key-quick_question"] button span[data-testid=stIconMaterial]{margin-right:10px}
 [data-testid=stExpandSidebarButton]{visibility:visible!important}
+[class*="st-key-assignment"]{background:linear-gradient(110deg,#fff,#f2fbff);border-left:4px solid #48c6f0!important;padding:14px 20px!important}
+.st-key-assignment2{border-left-color:#ff8a3d!important;background:linear-gradient(110deg,#fff,#fff8eb)}
+.st-key-assignment3{border-left-color:#07aa98!important;background:linear-gradient(110deg,#fff,#effcfa)}
+[class*="st-key-assignment"] [data-testid=stVerticalBlock]{gap:.32rem}

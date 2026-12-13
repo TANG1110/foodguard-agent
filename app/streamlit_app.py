@@ -35,7 +35,7 @@ SHANGHAI = timezone(timedelta(hours=8))
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_WORKBOOK_BYTES = 40 * 1024 * 1024
 LEDGER_SUFFIXES = {".csv", ".xlsx", ".xlsm"}
-PAGES = ("政策问答", "门店自查", "台账校验", "设计说明")
+PAGES = ("政策问答", "联合自查", "门店自查", "台账校验", "设计说明")
 QUICK_QUESTIONS = (
     "食品经营许可证到期前如何办理延续？",
     "进货查验记录需要保存多久？",
@@ -53,9 +53,15 @@ def stylesheet():
 
 
 @st.cache_resource(show_spinner="正在加载政策检索库…")
+def get_retriever():
+    from rag.retriever import HybridRetriever
+    return HybridRetriever()
+
+
+@st.cache_resource
 def get_app():
     from agent.graph import build_graph
-    return build_graph()
+    return build_graph(retriever=get_retriever())
 
 
 def local_date() -> date:
@@ -204,6 +210,82 @@ def page_chat() -> None:
     messages.append({"role": "assistant", "state": visible_state})
     st.session_state.messages = messages[-16:]
     st.rerun()
+
+
+def page_team():
+    from agent.team import Case, EXAMPLE, ROLES
+
+    st.header("联合自查")
+    st.caption("证照、台账、财税可以一起问。系统只读核查，不提交材料。")
+    st.caption("拆分问题　→　确认分工　→　并行核查　→　证据复核")
+    ss = st.session_state
+    if not ss.get("case") and (not ss.get("team_report") or ss.team_report.get("cancelled")):
+        with st.form("team_plan"):
+            question = st.text_area("每行一个问题，最多四个。请勿输入姓名、证件号或真实经营数据。",
+                                    EXAMPLE.replace("？", "？\n").strip(), height=122, max_chars=800)
+            sample = st.checkbox("同时核对虚构门店证照和合成进货台账", value=True)
+            online = st.checkbox("启用在线模型选工具与复核（确认后发送脱敏问题及公开条文，每题最多 5 次模型调用）")
+            submit = st.form_submit_button("生成分工计划", type="primary")
+        if submit:
+            ss.pop("team_report", None)
+            try:
+                class LazyModel:
+                    def invoke(self, messages):
+                        from agent.llm import get_llm
+                        model = get_llm()
+                        if model is None:
+                            raise RuntimeError("model unavailable")
+                        return model.invoke(messages)
+
+                ss.case = Case(question, sample, get_retriever(), LazyModel() if online else None)
+                ss.team_online = online
+                st.rerun()
+            except ValueError as exc:
+                st.warning(str(exc))
+    if ss.get("case"):
+        case = ss.case
+        st.subheader("待确认的任务")
+        st.caption(("在线模型复核" if ss.team_online else "离线核对 · 政策摘录须人工复核")
+                   + ("　/　使用虚构档案及合成台账" if case.pending["sample"] else "　/　不加载门店数据"))
+        for task in case.pending["tasks"]:
+            with st.container(border=True, key=f"assignment{task['id']}"):
+                st.markdown(f"**{task['id']:02}　{ROLES[task['role']][0]}**")
+                st.text(task["question"])
+                st.caption({"license": "证照日期核算或许可条款检索", "ledger": "进货查验记录与政策依据", "tax": "仅核对公开财税政策"}[task["role"]])
+        with st.container(horizontal=True):
+            yes = st.button("确认并执行", type="primary")
+            no = st.button("取消计划")
+        if yes or no:
+            ss.pop("case")
+            with st.spinner("正在处理任务…"):
+                try:
+                    ss.team_report = case.resume(yes)
+                except Exception:
+                    st.error("任务未完成，请重新生成计划。")
+                    return
+            st.rerun()
+        return
+    report = ss.get("team_report")
+    if not report:
+        return
+    if report["cancelled"]:
+        st.info("已取消，未执行核查。")
+        return
+    st.subheader("联合自查结果")
+    st.caption(f"共 {len(report['items'])} 项　·　需人工复核 {report['review']} 项　·　模型调用尝试 {report['calls']} 次")
+    labels = {"review": "需人工复核", "calculated": "日期已计算", "supported": "引用已核验"}
+    for item in report["items"]:
+        with st.container(border=True):
+            st.markdown(f"**{item['id']:02}　{ROLES[item['role']][0]}　·　{labels[item['status']]}**")
+            st.text(item["question"])
+            if item["local"]:
+                st.text(item["local"])
+            st.caption(" → ".join(item["steps"]) + f"　·　{item['ms']} ms")
+            render_answer(item)
+    st.caption("结果仅供自查。证据编号在每个任务内独立，样例数据不能代表实际门店。")
+    if st.button("清除结果并重新自查"):
+        ss.pop("team_report")
+        st.rerun()
 
 
 def page_store() -> None:
@@ -389,6 +471,7 @@ def page_ledger() -> None:
 
 def page_about() -> None:
     st.header("设计说明")
+    st.markdown("**联合自查** · 先由规则分配任务，确认后再并行执行。在线模式下，各专员从限定工具中选择检索策略，复核员可退回补查一次。离线模式只展示本地计算和候选条款。")
     st.markdown(
         """
 | 模块 | 如何工作 |
@@ -428,7 +511,7 @@ def main() -> None:
         st.html("""<div class="brand"><div>FoodGuard<span>Agent</span></div></div>""")
         st.button("新建对话", key="new", icon=":material/add:", width="stretch", on_click=switch_chat)
         st.markdown("**工作台**")
-        for i, (name, icon) in enumerate(zip(PAGES, ("chat", "storefront", "layers", "info"))):
+        for i, (name, icon) in enumerate(zip(PAGES, ("chat", "groups", "storefront", "layers", "info"))):
             st.button(name, key=f"nav{i}", icon=f":material/{icon}:", width="stretch",
                       type="primary" if ss.page == name else "tertiary",
                       on_click=ss.update, kwargs={"page": name})
@@ -446,7 +529,7 @@ def main() -> None:
         st.divider()
         st.toggle("使用样例门店档案", key="demo", help="仅用于政策问答中的证照日期计算。")
     st.html(f'<div class="crumb"><span>工作台　/　<b>{ss.page}</b></span><span>上海市</span></div>')
-    pages = dict(zip(PAGES, (page_chat, page_store, page_ledger, page_about)))
+    pages = dict(zip(PAGES, (page_chat, page_team, page_store, page_ledger, page_about)))
     pages[ss.page]()
 
 

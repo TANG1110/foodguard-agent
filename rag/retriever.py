@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from threading import RLock
 from dataclasses import dataclass
 from typing import Any
 
@@ -77,6 +78,7 @@ class RetrievedChunk:
 
 class HybridRetriever:
     def __init__(self, client: Any | None = None) -> None:
+        self._search_lock = RLock()
         self._client = client
         self._embedder = None
         self._bm25 = None
@@ -189,48 +191,50 @@ class HybridRetriever:
         include_abolished: bool = False,
     ) -> list[RetrievedChunk]:
         """一次混合检索，返回融合排序后的片段。"""
-        top_n = top_n or settings.rerank_top_n
-        allow_cities = (city, "全国") if city else ()
-        want_status = ("有效", "已废止") if include_abolished else ("有效",)
+        # Local Qdrant owns a file lock. Serialize lazy initialization and reads per index.
+        with self._search_lock:
+            top_n = top_n or settings.rerank_top_n
+            allow_cities = (city, "全国") if city else ()
+            want_status = ("有效", "已废止") if include_abolished else ("有效",)
 
-        vec_hits = self._vector_search(query, settings.top_k_vector, allow_cities, want_status)
-        kw_hits = self._bm25_search(query, settings.top_k_bm25, allow_cities, want_status)
+            vec_hits = self._vector_search(query, settings.top_k_vector, allow_cities, want_status)
+            kw_hits = self._bm25_search(query, settings.top_k_bm25, allow_cities, want_status)
 
-        # RRF：对每路的排名取 1/(k+rank) 求和，避免跨量纲相加
-        fused: dict[str, dict] = {}
-        for hit in vec_hits:
-            fused.setdefault(hit["id"], {"record": hit["record"], "rrf": 0.0, "vector_rank": None, "bm25_rank": None})
-            fused[hit["id"]]["rrf"] += 1.0 / (settings.rrf_k + hit["rank"])
-            fused[hit["id"]]["vector_rank"] = hit["rank"]
-        for hit in kw_hits:
-            fused.setdefault(hit["id"], {"record": hit["record"], "rrf": 0.0, "vector_rank": None, "bm25_rank": None})
-            fused[hit["id"]]["rrf"] += 1.0 / (settings.rrf_k + hit["rank"])
-            fused[hit["id"]]["bm25_rank"] = hit["rank"]
+            # RRF：对每路的排名取 1/(k+rank) 求和，避免跨量纲相加
+            fused: dict[str, dict] = {}
+            for hit in vec_hits:
+                fused.setdefault(hit["id"], {"record": hit["record"], "rrf": 0.0, "vector_rank": None, "bm25_rank": None})
+                fused[hit["id"]]["rrf"] += 1.0 / (settings.rrf_k + hit["rank"])
+                fused[hit["id"]]["vector_rank"] = hit["rank"]
+            for hit in kw_hits:
+                fused.setdefault(hit["id"], {"record": hit["record"], "rrf": 0.0, "vector_rank": None, "bm25_rank": None})
+                fused[hit["id"]]["rrf"] += 1.0 / (settings.rrf_k + hit["rank"])
+                fused[hit["id"]]["bm25_rank"] = hit["rank"]
 
-        ordered = sorted(fused.values(), key=lambda x: x["rrf"], reverse=True)
+            ordered = sorted(fused.values(), key=lambda x: x["rrf"], reverse=True)
 
-        results = [
-            RetrievedChunk(
-                point_id=item["record"]["id"],
-                text=item["record"]["text"],
-                title=item["record"]["title"],
-                article=item["record"]["article"],
-                chapter=item["record"]["chapter"],
-                city=item["record"]["city"],
-                doc_type=item["record"]["doc_type"],
-                status=item["record"]["status"],
-                effective_date=item["record"].get("effective_date", ""),
-                source_path=item["record"]["source_path"],
-                score=item["rrf"],
-                vector_rank=item["vector_rank"],
-                bm25_rank=item["bm25_rank"],
-            )
-            for item in ordered
-        ]
+            results = [
+                RetrievedChunk(
+                    point_id=item["record"]["id"],
+                    text=item["record"]["text"],
+                    title=item["record"]["title"],
+                    article=item["record"]["article"],
+                    chapter=item["record"]["chapter"],
+                    city=item["record"]["city"],
+                    doc_type=item["record"]["doc_type"],
+                    status=item["record"]["status"],
+                    effective_date=item["record"].get("effective_date", ""),
+                    source_path=item["record"]["source_path"],
+                    score=item["rrf"],
+                    vector_rank=item["vector_rank"],
+                    bm25_rank=item["bm25_rank"],
+                )
+                for item in ordered
+            ]
 
-        if settings.use_rerank and results:
-            results = self._rerank(query, results, top_n)
-        return results[:top_n]
+            if settings.use_rerank and results:
+                results = self._rerank(query, results, top_n)
+            return results[:top_n]
 
     def _rerank(self, query: str, results: list[RetrievedChunk], top_n: int) -> list[RetrievedChunk]:
         """可选：cross-encoder 精排。默认关闭，开了会额外下载重排模型。"""
